@@ -154,7 +154,9 @@ struct mptcpd_rtm_addr
         struct ifaddrmsg const *ifa;
 
         /**
-         * Network address retrieved from @c IFA_ADDRESS rtnetlink
+         * Network address retrieved from @c IFA_LOCAL (preferred,
+         * e.g. for @c IFF_POINTOPOINT links where @c IFA_ADDRESS
+         * carries the peer address) or @c IFA_ADDRESS rtnetlink
          * attribute.
          */
         void const *const addr;
@@ -1214,8 +1216,9 @@ void (*handle_ifaddr_func_t)(struct mptcpd_nm *nm,
  *                    from @c RTM_NEWADDR or @c RTM_DELADDR messages.
  * @param[in] len     Length of the rtnetlink message.
  * @param[in] addrs   List of tracked network addresses.
- * @param[in] handler Function to be called for each @c IFA_ADDRESS
- *                    attribute in the @c RTM_NEWADDR or
+ * @param[in] handler Function to be called for the selected address
+ *                    attribute (@c IFA_LOCAL preferred over
+ *                    @c IFA_ADDRESS) in the @c RTM_NEWADDR or
  *                    @c RTM_DELADDR event.
  */
 static void foreach_ifaddr(struct ifaddrmsg const *ifa,
@@ -1229,20 +1232,46 @@ static void foreach_ifaddr(struct ifaddrmsg const *ifa,
         assert(interface != NULL);
         assert(handler != NULL);
 
+        size_t const expected_len =
+                ifa->ifa_family == AF_INET  ? sizeof(uint32_t) :
+                ifa->ifa_family == AF_INET6 ? sizeof(struct in6_addr) : 0;
+
+        if (expected_len == 0)
+                return;
+
         size_t bytes = len - NLMSG_ALIGN(sizeof(*ifa));
+        void const *local = NULL;
+        void const *addr = NULL;
 
         for (struct rtattr const *rta = IFA_RTA(ifa);
              RTA_OK(rta, bytes);
              rta = RTA_NEXT(rta, bytes)) {
-                if (rta->rta_type == IFA_ADDRESS) {
-                        struct mptcpd_rtm_addr const rtm_addr = {
-                                .ifa  = ifa,
-                                .addr = RTA_DATA(rta)
-                        };
+                if (RTA_PAYLOAD(rta) < expected_len)
+                        continue;
 
-                        handler(nm, interface, &rtm_addr);
-                }
+                /*
+                 * Per rtnetlink(7) and <linux/if_addr.h>, IFA_ADDRESS
+                 * holds the peer destination address on point-to-point
+                 * interfaces (e.g. PPP, SLIP, WireGuard), while
+                 * IFA_LOCAL always holds the local interface address.
+                 */
+                if (rta->rta_type == IFA_LOCAL)
+                        local = RTA_DATA(rta);
+                else if (rta->rta_type == IFA_ADDRESS)
+                        addr = RTA_DATA(rta);
         }
+
+        void const *const selected = local != NULL ? local : addr;
+
+        if (selected == NULL)
+                return;
+
+        struct mptcpd_rtm_addr const rtm_addr = {
+                .ifa  = ifa,
+                .addr = selected
+        };
+
+        handler(nm, interface, &rtm_addr);
 }
 
 /**
