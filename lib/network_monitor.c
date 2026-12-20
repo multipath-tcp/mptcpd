@@ -707,6 +707,8 @@ static void update_link(struct ifinfomsg const *ifi,
         }
 }
 
+static void notify_delete_address(void *data, void *user_data);
+
 /**
  * @brief Remove network interface (link) from the network monitor.
  *
@@ -731,6 +733,22 @@ static void remove_link(struct ifinfomsg const *ifi,
                         ifi->ifi_index);
 
                 return;
+        }
+
+        /*
+         * Emit address removals before removing the link itself.  On
+         * carrier loss (RTM_NEWLINK without IFF_RUNNING / NO-CARRIER)
+         * or link deletion (RTM_DELLINK), the kernel may deliver the
+         * link event before RTM_DELADDR, which would otherwise cause
+         * handle_ifaddr() to ignore RTM_DELADDR for an unmonitored
+         * interface and leave stale MPTCP endpoints advertised.
+         */
+        for (struct nm_addr_info *addr = l_queue_pop_head(interface->addrs);
+             addr != NULL;
+             addr = l_queue_pop_head(interface->addrs)) {
+                l_queue_foreach(nm->ops, notify_delete_address, addr);
+
+                mptcpd_addr_put(addr);
         }
 
         // Notify removed network interface event observers.
