@@ -24,6 +24,7 @@ TEST_PLUGIN_DIR_BAD      = $(abs_builddir)/plugins/bad/.libs
 check_PROGRAMS =		\
 	test-plugin		\
 	test-network-monitor	\
+	test-network-monitor-link \
 	test-path-manager	\
 	test-commands		\
 	test-configuration	\
@@ -68,6 +69,14 @@ test_plugin_LDADD =				\
 test_network_monitor_SOURCES = test-network-monitor.c
 test_network_monitor_LDADD =			\
 	$(top_builddir)/lib/libmptcpd.la	\
+	$(ELL_LIBS)				\
+	$(CODE_COVERAGE_LIBS)
+
+test_network_monitor_link_SOURCES = test-network-monitor-link.c
+test_network_monitor_link_CPPFLAGS =		\
+	$(AM_CPPFLAGS)				\
+	-I$(top_srcdir)/lib
+test_network_monitor_link_LDADD =		\
 	$(ELL_LIBS)				\
 	$(CODE_COVERAGE_LIBS)
 
